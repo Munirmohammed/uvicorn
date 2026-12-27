@@ -122,6 +122,27 @@ async def test_shutdown_on_early_exit_during_startup(unused_tcp_port: int):
     assert shutdown_complete, "lifespan.shutdown was not called despite startup completing"
 
 
+async def test_main_loop_exits_promptly_when_should_exit_is_set(unused_tcp_port: int) -> None:
+    """`main_loop` should notice `should_exit` immediately rather than waiting out its poll interval.
+
+    Regression for https://github.com/encode/uvicorn/issues/3216: an idle embedded
+    server used to pay a fixed 0.1s cost here, even with no connections to drain.
+    """
+    config = Config(app=app, port=unused_tcp_port)
+    server = Server(config=config)
+
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(server.main_loop())
+    await asyncio.sleep(0)  # let main_loop enter its poll wait
+
+    start = loop.time()
+    server.should_exit = True
+    await task
+    elapsed = loop.time() - start
+
+    assert elapsed < 0.05
+
+
 def test_run_exits_with_startup_failure_on_unloadable_app() -> None:
     """A server exits with the dedicated startup-failure code when the app can't load.
 

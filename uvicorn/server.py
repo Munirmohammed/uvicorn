@@ -71,11 +71,22 @@ class Server:
         self.server_state = ServerState()
 
         self.started = False
-        self.should_exit = False
+        self._should_exit = False
         self.force_exit = False
         self.last_notified = 0.0
 
         self._captured_signals: list[int] = []
+        self._should_exit_event = asyncio.Event()
+
+    @property
+    def should_exit(self) -> bool:
+        return self._should_exit
+
+    @should_exit.setter
+    def should_exit(self, value: bool) -> None:
+        self._should_exit = value
+        if value:
+            self._should_exit_event.set()
 
     @functools.cached_property
     def limit_max_requests(self) -> int | None:
@@ -246,7 +257,8 @@ class Server:
         while not should_exit:
             counter += 1
             counter = counter % 864000
-            await asyncio.sleep(0.1)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._should_exit_event.wait(), timeout=0.1)
             should_exit = await self.on_tick(counter)
 
     async def on_tick(self, counter: int) -> bool:

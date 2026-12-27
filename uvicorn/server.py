@@ -87,6 +87,8 @@ class Server:
         self._should_exit = value
         if value:
             self._should_exit_event.set()
+        else:
+            self._should_exit_event.clear()
 
     @functools.cached_property
     def limit_max_requests(self) -> int | None:

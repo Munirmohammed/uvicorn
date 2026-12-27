@@ -143,6 +143,45 @@ async def test_main_loop_exits_promptly_when_should_exit_is_set(unused_tcp_port:
     assert elapsed < 0.05
 
 
+async def test_should_exit_reset_to_false_does_not_busy_spin(
+    unused_tcp_port: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Resetting `should_exit` back to `False` must also clear the wakeup event.
+
+    Otherwise `main_loop`'s `wait_for` on the event keeps returning immediately on
+    every iteration, busy-spinning `on_tick` instead of honoring the 0.1s poll
+    interval, as pointed out in review of the fix for #3216.
+    """
+    config = Config(app=app, port=unused_tcp_port)
+    server = Server(config=config)
+
+    tick_count = 0
+    original_on_tick = Server.on_tick
+
+    async def counting_on_tick(self: Server, counter: int) -> bool:
+        nonlocal tick_count
+        tick_count += 1
+        return await original_on_tick(self, counter)
+
+    monkeypatch.setattr(Server, "on_tick", counting_on_tick)
+
+    task = asyncio.create_task(server.main_loop())
+    await asyncio.sleep(0)  # let main_loop enter its first wait
+
+    # Toggle true then false without yielding in between: the wakeup fires
+    # (waking the already-pending wait), but should_exit reads back false by
+    # the time main_loop checks it, so the loop must keep polling normally.
+    server.should_exit = True
+    server.should_exit = False
+
+    await asyncio.sleep(0.3)
+
+    assert tick_count < 10, f"main_loop busy-spun on_tick {tick_count} times in 0.3s"
+
+    server.should_exit = True
+    await task
+
+
 def test_run_exits_with_startup_failure_on_unloadable_app() -> None:
     """A server exits with the dedicated startup-failure code when the app can't load.
 
